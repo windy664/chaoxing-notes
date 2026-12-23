@@ -1,0 +1,58 @@
+# chaoxing-notes
+
+学习通（超星）笔记同步：**Rust 引擎 + Obsidian 薄插件**。学习通当云存储，Obsidian 当本地工作区；
+加密、分片、图片、限流都在引擎里，插件只负责触发。
+
+## 组成
+
+| 部分 | 位置 | 说明 |
+|---|---|---|
+| 引擎 | `src/` | Rust CLI：`chaoxing-notes run/pull/push/bootstrap/status/folders` |
+| 插件 | `obsidian-plugin/` | Obsidian 薄壳：spawn 引擎、解析 JSON、状态栏/命令 |
+
+插件不碰浏览器、cookie、密钥；这些都在引擎进程里。
+
+## 依赖
+
+- Rust 1.85+；
+- 一个已登录学习通的 Chromium，开启 `--remote-debugging-port=9222`；
+- Node 18+（只用于构建插件）。
+
+## 引擎
+
+```bash
+cargo build --release
+./target/release/chaoxing-notes status
+./target/release/chaoxing-notes bootstrap --folder <Vault cid> --vault "$VAULT" --depth 20
+./target/release/chaoxing-notes run       --folder <Vault cid> --vault "$VAULT" --depth 20
+./target/release/chaoxing-notes pull      --folder <cid> --out ./export --depth 2
+./target/release/chaoxing-notes push      --folder <cid> --file note.md
+```
+
+`--cdp` 默认 `http://127.0.0.1:9222`。
+
+## 插件
+
+```bash
+cd obsidian-plugin && npm i && npm run build
+mkdir -p "$VAULT/.obsidian/plugins/chaoxing-notes"
+cp main.js manifest.json "$VAULT/.obsidian/plugins/chaoxing-notes/"
+```
+
+在 Obsidian 设置里填引擎路径、CDP 端点、Vault 文件夹 cid；命令面板：
+「立即同步 / 同步 Vault / 推送当前文件 / 查看状态」。
+
+## 能力
+
+- 正文 AES-256-GCM + gzip + GBK 乱码；名称确定性加密（`锟名`）；
+- 20000 字符上限自动分片，`pull` 自动合并；
+- 加密图片：`ru41-img:<id>` 占位 + 云盘密文 + 加密 `_manifest`；
+- 删除/重命名 tombstone；分片数变化自动重建；
+- `bootstrap` 从云端现有笔记重建 state，避免重复上传；
+- 冲突写 `*.conflict-<ts>.md`。
+
+## 测试
+
+```bash
+cargo test
+```

@@ -1,0 +1,245 @@
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+
+// main.ts
+var main_exports = {};
+__export(main_exports, {
+  default: () => Ru41NotesPlugin
+});
+module.exports = __toCommonJS(main_exports);
+var import_obsidian = require("obsidian");
+var import_child_process = require("child_process");
+var import_util = require("util");
+var path = __toESM(require("path"));
+var run = (0, import_util.promisify)(import_child_process.execFile);
+var DEFAULT_SETTINGS = {
+  binary: "chaoxing-notes",
+  cdp: "http://127.0.0.1:9222",
+  vaultFolderCid: "",
+  depth: 10,
+  debounceSecs: 60,
+  intervalMinutes: 0
+};
+var Ru41NotesPlugin = class extends import_obsidian.Plugin {
+  constructor() {
+    super(...arguments);
+    __publicField(this, "settings");
+    __publicField(this, "statusEl");
+    __publicField(this, "dirty", false);
+    __publicField(this, "timer", null);
+  }
+  async onload() {
+    await this.loadSettings();
+    this.statusEl = this.addStatusBarItem();
+    this.setStatus("ru41: \u672A\u540C\u6B65");
+    this.addCommand({
+      id: "sync-now",
+      name: "\u7ACB\u5373\u540C\u6B65\uFF08vault \u2194 \u5B66\u4E60\u901A\uFF09",
+      callback: () => this.syncNow()
+    });
+    this.addCommand({
+      id: "pull-vault",
+      name: "\u540C\u6B65 Vault",
+      callback: () => this.pullVault()
+    });
+    this.addCommand({
+      id: "push-current",
+      name: "\u63A8\u9001\u5F53\u524D\u6587\u4EF6\u5230\u5B66\u4E60\u901A",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file) return false;
+        if (!checking) this.pushFile(file.path);
+        return true;
+      }
+    });
+    this.addCommand({
+      id: "show-status",
+      name: "\u67E5\u770B\u5F15\u64CE\u72B6\u6001",
+      callback: () => this.showStatus()
+    });
+    this.addSettingTab(new Ru41NotesSettingTab(this.app, this));
+    this.registerEvent(
+      this.app.vault.on("modify", (f) => {
+        if (!f.path.endsWith(".md")) return;
+        this.dirty = true;
+        this.setStatus("ru41: \u6709\u6539\u52A8\uFF0C\u5F85\u540C\u6B65");
+        if (this.timer) window.clearTimeout(this.timer);
+        this.timer = window.setTimeout(
+          () => this.setStatus("ru41: \u6709\u6539\u52A8\uFF08\u63A8\u9001\u8BF7\u7528\u547D\u4EE4\uFF09"),
+          this.settings.debounceSecs * 1e3
+        );
+      })
+    );
+    if (this.settings.intervalMinutes > 0) {
+      this.registerInterval(
+        window.setInterval(
+          () => this.syncNow(true),
+          this.settings.intervalMinutes * 60 * 1e3
+        )
+      );
+    }
+  }
+  onunload() {
+    if (this.timer) window.clearTimeout(this.timer);
+  }
+  async loadSettings() {
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+  async saveSettings() {
+    await this.saveData(this.settings);
+  }
+  vaultPath() {
+    const adapter = this.app.vault.adapter;
+    if (typeof adapter.getBasePath === "function") return adapter.getBasePath();
+    return this.app.vault.adapter.basePath;
+  }
+  setStatus(text) {
+    this.statusEl.setText(text);
+  }
+  async call(args) {
+    const bin = this.settings.binary;
+    const full = ["--cdp", this.settings.cdp, ...args];
+    this.setStatus("ru41: \u540C\u6B65\u4E2D\u2026");
+    try {
+      const { stdout } = await run(bin, full, {
+        maxBuffer: 64 * 1024 * 1024,
+        cwd: this.vaultPath()
+      });
+      return JSON.parse(stdout);
+    } catch (e) {
+      this.setStatus("ru41: \u5931\u8D25");
+      new import_obsidian.Notice(`ru41-notes \u5931\u8D25: ${e.message?.slice(0, 200) || e}`);
+      throw e;
+    }
+  }
+  async syncNow(silent = false) {
+    if (!this.settings.vaultFolderCid) {
+      new import_obsidian.Notice("\u8BF7\u5148\u5728\u8BBE\u7F6E\u91CC\u586B\u5199\u5B66\u4E60\u901A Vault \u6587\u4EF6\u5939 cid");
+      return;
+    }
+    try {
+      const res = await this.call([
+        "run",
+        "--folder",
+        this.settings.vaultFolderCid,
+        "--vault",
+        this.vaultPath(),
+        "--depth",
+        String(this.settings.depth)
+      ]);
+      this.dirty = false;
+      this.setStatus(`ru41: \u5DF2\u540C\u6B65\uFF08${res.pulled ?? 0} \u7BC7\uFF09`);
+      if (!silent) new import_obsidian.Notice(`\u540C\u6B65\u5B8C\u6210\uFF1A\u62C9\u53D6 ${res.pulled ?? 0} \u7BC7`);
+    } catch {
+    }
+  }
+  async pullVault() {
+    await this.syncNow();
+  }
+  async pushFile(filePath) {
+    if (!this.settings.vaultFolderCid) {
+      new import_obsidian.Notice("\u8BF7\u5148\u586B\u5199 Vault \u6587\u4EF6\u5939 cid");
+      return;
+    }
+    try {
+      const res = await this.call([
+        "push",
+        "--folder",
+        this.settings.vaultFolderCid,
+        "--file",
+        path.join(this.vaultPath(), filePath)
+      ]);
+      this.setStatus(`ru41: \u5DF2\u63A8\u9001\uFF08${res.parts ?? 1} \u7247\uFF09`);
+      new import_obsidian.Notice(`\u5DF2\u63A8\u9001 ${filePath}`);
+    } catch {
+    }
+  }
+  async showStatus() {
+    try {
+      const res = await this.call(["status"]);
+      new import_obsidian.Notice(
+        res.folder ? `Vault: ${res.notes} \u7BC7
+cid: ${res.cid}` : "\u4E91\u7AEF\u6CA1\u6709 Vault \u6587\u4EF6\u5939"
+      );
+      this.setStatus(
+        res.folder ? `ru41: ${res.notes} \u7BC7` : "ru41: \u672A\u627E\u5230 Vault"
+      );
+    } catch {
+    }
+  }
+};
+var Ru41NotesSettingTab = class extends import_obsidian.PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    __publicField(this, "plugin");
+    this.plugin = plugin;
+  }
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+    containerEl.createEl("h2", { text: "ru41 Notes \u8BBE\u7F6E" });
+    new import_obsidian.Setting(containerEl).setName("ru41-notes \u4E8C\u8FDB\u5236").setDesc("\u5728 PATH \u91CC\u6216\u7EDD\u5BF9\u8DEF\u5F84").addText(
+      (t) => t.setValue(this.plugin.settings.binary).onChange(async (v) => {
+        this.plugin.settings.binary = v.trim();
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("CDP \u7AEF\u70B9").setDesc("\u5DF2\u767B\u5F55\u5B66\u4E60\u901A\u7684 Chromium\uFF08--remote-debugging-port\uFF09").addText(
+      (t) => t.setValue(this.plugin.settings.cdp).onChange(async (v) => {
+        this.plugin.settings.cdp = v.trim();
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("Vault \u6587\u4EF6\u5939 cid").setDesc("\u5B66\u4E60\u901A\u91CC Vault \u7B14\u8BB0\u672C\u7684 cid").addText(
+      (t) => t.setValue(this.plugin.settings.vaultFolderCid).onChange(async (v) => {
+        this.plugin.settings.vaultFolderCid = v.trim();
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u9012\u5F52\u6DF1\u5EA6").setDesc("\u62C9\u53D6\u5B50\u6587\u4EF6\u5939\u7684\u5C42\u6570").addText(
+      (t) => t.setValue(String(this.plugin.settings.depth)).onChange(async (v) => {
+        this.plugin.settings.depth = Number(v) || 0;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u53BB\u6296\uFF08\u79D2\uFF09").setDesc("\u6587\u4EF6\u4FEE\u6539\u540E\u7684\u63D0\u793A\u5EF6\u8FDF").addText(
+      (t) => t.setValue(String(this.plugin.settings.debounceSecs)).onChange(async (v) => {
+        this.plugin.settings.debounceSecs = Number(v) || 60;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u5B9A\u65F6\u540C\u6B65\uFF08\u5206\u949F\uFF0C0 \u5173\u95ED\uFF09").addText(
+      (t) => t.setValue(String(this.plugin.settings.intervalMinutes)).onChange(async (v) => {
+        this.plugin.settings.intervalMinutes = Number(v) || 0;
+        await this.plugin.saveSettings();
+      })
+    );
+  }
+};

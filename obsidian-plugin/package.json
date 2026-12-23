@@ -1,0 +1,12 @@
+{
+  "name": "obsidian-chaoxing-notes",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "esbuild main.ts --bundle --external:obsidian --format=cjs --platform=node --target=es2020 --outfile=main.js",
+    "dev": "npm run build -- --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}

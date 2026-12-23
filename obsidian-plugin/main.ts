@@ -1,0 +1,276 @@
+import { App, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
+import { execFile } from "child_process";
+import { promisify } from "util";
+import * as path from "path";
+
+const run = promisify(execFile);
+
+interface Ru41NotesSettings {
+  binary: string;
+  cdp: string;
+  vaultFolderCid: string;
+  depth: number;
+  debounceSecs: number;
+  intervalMinutes: number;
+}
+
+const DEFAULT_SETTINGS: Ru41NotesSettings = {
+  binary: "chaoxing-notes",
+  cdp: "http://127.0.0.1:9222",
+  vaultFolderCid: "",
+  depth: 10,
+  debounceSecs: 60,
+  intervalMinutes: 0,
+};
+
+export default class Ru41NotesPlugin extends Plugin {
+  settings!: Ru41NotesSettings;
+  private statusEl!: HTMLElement;
+  private dirty = false;
+  private timer: number | null = null;
+
+  async onload() {
+    await this.loadSettings();
+
+    this.statusEl = this.addStatusBarItem();
+    this.setStatus("ru41: 未同步");
+
+    this.addCommand({
+      id: "sync-now",
+      name: "立即同步（vault ↔ 学习通）",
+      callback: () => this.syncNow(),
+    });
+    this.addCommand({
+      id: "pull-vault",
+      name: "同步 Vault",
+      callback: () => this.pullVault(),
+    });
+    this.addCommand({
+      id: "push-current",
+      name: "推送当前文件到学习通",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file) return false;
+        if (!checking) this.pushFile(file.path);
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "show-status",
+      name: "查看引擎状态",
+      callback: () => this.showStatus(),
+    });
+
+    this.addSettingTab(new Ru41NotesSettingTab(this.app, this));
+
+    this.registerEvent(
+      this.app.vault.on("modify", (f) => {
+        if (!f.path.endsWith(".md")) return;
+        this.dirty = true;
+        this.setStatus("ru41: 有改动，待同步");
+        if (this.timer) window.clearTimeout(this.timer);
+        this.timer = window.setTimeout(
+          () => this.setStatus("ru41: 有改动（推送请用命令）"),
+          this.settings.debounceSecs * 1000
+        );
+      })
+    );
+
+    if (this.settings.intervalMinutes > 0) {
+      this.registerInterval(
+        window.setInterval(
+          () => this.syncNow(true),
+          this.settings.intervalMinutes * 60 * 1000
+        )
+      );
+    }
+  }
+
+  onunload() {
+    if (this.timer) window.clearTimeout(this.timer);
+  }
+
+  async loadSettings() {
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+
+  async saveSettings() {
+    await this.saveData(this.settings);
+  }
+
+  private vaultPath(): string {
+    const adapter: any = this.app.vault.adapter;
+    if (typeof adapter.getBasePath === "function") return adapter.getBasePath();
+    return (this.app.vault as any).adapter.basePath;
+  }
+
+  private setStatus(text: string) {
+    this.statusEl.setText(text);
+  }
+
+  private async call(args: string[]): Promise<any> {
+    const bin = this.settings.binary;
+    const full = ["--cdp", this.settings.cdp, ...args];
+    this.setStatus("ru41: 同步中…");
+    try {
+      const { stdout } = await run(bin, full, {
+        maxBuffer: 64 * 1024 * 1024,
+        cwd: this.vaultPath(),
+      });
+      return JSON.parse(stdout);
+    } catch (e: any) {
+      this.setStatus("ru41: 失败");
+      new Notice(`ru41-notes 失败: ${e.message?.slice(0, 200) || e}`);
+      throw e;
+    }
+  }
+
+  async syncNow(silent = false) {
+    if (!this.settings.vaultFolderCid) {
+      new Notice("请先在设置里填写学习通 Vault 文件夹 cid");
+      return;
+    }
+    try {
+      const res = await this.call([
+        "run",
+        "--folder",
+        this.settings.vaultFolderCid,
+        "--vault",
+        this.vaultPath(),
+        "--depth",
+        String(this.settings.depth),
+      ]);
+      this.dirty = false;
+      this.setStatus(`ru41: 已同步（${res.pulled ?? 0} 篇）`);
+      if (!silent) new Notice(`同步完成：拉取 ${res.pulled ?? 0} 篇`);
+    } catch {
+      /* 已提示 */
+    }
+  }
+
+  async pullVault() {
+    await this.syncNow();
+  }
+
+  async pushFile(filePath: string) {
+    if (!this.settings.vaultFolderCid) {
+      new Notice("请先填写 Vault 文件夹 cid");
+      return;
+    }
+    try {
+      const res = await this.call([
+        "push",
+        "--folder",
+        this.settings.vaultFolderCid,
+        "--file",
+        path.join(this.vaultPath(), filePath),
+      ]);
+      this.setStatus(`ru41: 已推送（${res.parts ?? 1} 片）`);
+      new Notice(`已推送 ${filePath}`);
+    } catch {
+      /* 已提示 */
+    }
+  }
+
+  async showStatus() {
+    try {
+      const res = await this.call(["status"]);
+      new Notice(
+        res.folder
+          ? `Vault: ${res.notes} 篇\ncid: ${res.cid}`
+          : "云端没有 Vault 文件夹"
+      );
+      this.setStatus(
+        res.folder ? `ru41: ${res.notes} 篇` : "ru41: 未找到 Vault"
+      );
+    } catch {
+      /* 已提示 */
+    }
+  }
+}
+
+class Ru41NotesSettingTab extends PluginSettingTab {
+  plugin: Ru41NotesPlugin;
+
+  constructor(app: App, plugin: Ru41NotesPlugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display(): void {
+    const { containerEl } = this;
+    containerEl.empty();
+    containerEl.createEl("h2", { text: "ru41 Notes 设置" });
+
+    new Setting(containerEl)
+      .setName("ru41-notes 二进制")
+      .setDesc("在 PATH 里或绝对路径")
+      .addText((t) =>
+        t
+          .setValue(this.plugin.settings.binary)
+          .onChange(async (v) => {
+            this.plugin.settings.binary = v.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("CDP 端点")
+      .setDesc("已登录学习通的 Chromium（--remote-debugging-port）")
+      .addText((t) =>
+        t
+          .setValue(this.plugin.settings.cdp)
+          .onChange(async (v) => {
+            this.plugin.settings.cdp = v.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Vault 文件夹 cid")
+      .setDesc("学习通里 Vault 笔记本的 cid")
+      .addText((t) =>
+        t
+          .setValue(this.plugin.settings.vaultFolderCid)
+          .onChange(async (v) => {
+            this.plugin.settings.vaultFolderCid = v.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("递归深度")
+      .setDesc("拉取子文件夹的层数")
+      .addText((t) =>
+        t
+          .setValue(String(this.plugin.settings.depth))
+          .onChange(async (v) => {
+            this.plugin.settings.depth = Number(v) || 0;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("去抖（秒）")
+      .setDesc("文件修改后的提示延迟")
+      .addText((t) =>
+        t
+          .setValue(String(this.plugin.settings.debounceSecs))
+          .onChange(async (v) => {
+            this.plugin.settings.debounceSecs = Number(v) || 60;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("定时同步（分钟，0 关闭）")
+      .addText((t) =>
+        t
+          .setValue(String(this.plugin.settings.intervalMinutes))
+          .onChange(async (v) => {
+            this.plugin.settings.intervalMinutes = Number(v) || 0;
+            await this.plugin.saveSettings();
+          })
+      );
+  }
+}

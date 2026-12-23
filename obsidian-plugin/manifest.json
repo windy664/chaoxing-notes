@@ -1,0 +1,9 @@
+{
+  "id": "chaoxing-notes",
+  "name": "Chaoxing Notes",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "通过 chaoxing-notes 引擎同步 Obsidian Vault 与学习通笔记（加密、分片、图片）。",
+  "author": "windy664",
+  "isDesktopOnly": true
+}
