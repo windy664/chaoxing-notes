@@ -12,6 +12,10 @@ interface Ru41NotesSettings {
   depth: number;
   debounceSecs: number;
   intervalMinutes: number;
+  spawnBrowser: boolean;
+  headless: boolean;
+  autoSyncOnOpen: boolean;
+  profileDir: string;
 }
 
 const DEFAULT_SETTINGS: Ru41NotesSettings = {
@@ -21,6 +25,10 @@ const DEFAULT_SETTINGS: Ru41NotesSettings = {
   depth: 10,
   debounceSecs: 60,
   intervalMinutes: 0,
+  spawnBrowser: true,
+  headless: true,
+  autoSyncOnOpen: true,
+  profileDir: "",
 };
 
 export default class Ru41NotesPlugin extends Plugin {
@@ -75,6 +83,12 @@ export default class Ru41NotesPlugin extends Plugin {
         );
       })
     );
+
+    this.app.workspace.onLayoutReady(() => {
+      if (this.settings.autoSyncOnOpen && this.settings.vaultFolderCid) {
+        window.setTimeout(() => this.syncNow(true), 2000);
+      }
+    });
 
     if (this.settings.intervalMinutes > 0) {
       this.registerInterval(
@@ -271,6 +285,44 @@ class Ru41NotesSettingTab extends PluginSettingTab {
             this.plugin.settings.intervalMinutes = Number(v) || 0;
             await this.plugin.saveSettings();
           })
+      );
+
+    new Setting(containerEl)
+      .setName("打开 Obsidian 自动同步")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.autoSyncOnOpen).onChange(async (v) => {
+          this.plugin.settings.autoSyncOnOpen = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("自动拉起浏览器")
+      .setDesc("关闭则要求外部已有 Chromium CDP")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.spawnBrowser).onChange(async (v) => {
+          this.plugin.settings.spawnBrowser = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("无头浏览器")
+      .setDesc("首次登录请关闭，登录一次后再打开")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.headless).onChange(async (v) => {
+          this.plugin.settings.headless = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("浏览器 profile 目录（可空）")
+      .addText((t) =>
+        t.setValue(this.plugin.settings.profileDir).onChange(async (v) => {
+          this.plugin.settings.profileDir = v.trim();
+          await this.plugin.saveSettings();
+        })
       );
   }
 }

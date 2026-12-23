@@ -45,7 +45,11 @@ var DEFAULT_SETTINGS = {
   vaultFolderCid: "",
   depth: 10,
   debounceSecs: 60,
-  intervalMinutes: 0
+  intervalMinutes: 0,
+  spawnBrowser: true,
+  headless: true,
+  autoSyncOnOpen: true,
+  profileDir: ""
 };
 var Ru41NotesPlugin = class extends import_obsidian.Plugin {
   constructor() {
@@ -97,6 +101,11 @@ var Ru41NotesPlugin = class extends import_obsidian.Plugin {
         );
       })
     );
+    this.app.workspace.onLayoutReady(() => {
+      if (this.settings.autoSyncOnOpen && this.settings.vaultFolderCid) {
+        window.setTimeout(() => this.syncNow(true), 2e3);
+      }
+    });
     if (this.settings.intervalMinutes > 0) {
       this.registerInterval(
         window.setInterval(
@@ -238,6 +247,30 @@ var Ru41NotesSettingTab = class extends import_obsidian.PluginSettingTab {
     new import_obsidian.Setting(containerEl).setName("\u5B9A\u65F6\u540C\u6B65\uFF08\u5206\u949F\uFF0C0 \u5173\u95ED\uFF09").addText(
       (t) => t.setValue(String(this.plugin.settings.intervalMinutes)).onChange(async (v) => {
         this.plugin.settings.intervalMinutes = Number(v) || 0;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u6253\u5F00 Obsidian \u81EA\u52A8\u540C\u6B65").addToggle(
+      (t) => t.setValue(this.plugin.settings.autoSyncOnOpen).onChange(async (v) => {
+        this.plugin.settings.autoSyncOnOpen = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u81EA\u52A8\u62C9\u8D77\u6D4F\u89C8\u5668").setDesc("\u5173\u95ED\u5219\u8981\u6C42\u5916\u90E8\u5DF2\u6709 Chromium CDP").addToggle(
+      (t) => t.setValue(this.plugin.settings.spawnBrowser).onChange(async (v) => {
+        this.plugin.settings.spawnBrowser = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u65E0\u5934\u6D4F\u89C8\u5668").setDesc("\u9996\u6B21\u767B\u5F55\u8BF7\u5173\u95ED\uFF0C\u767B\u5F55\u4E00\u6B21\u540E\u518D\u6253\u5F00").addToggle(
+      (t) => t.setValue(this.plugin.settings.headless).onChange(async (v) => {
+        this.plugin.settings.headless = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u6D4F\u89C8\u5668 profile \u76EE\u5F55\uFF08\u53EF\u7A7A\uFF09").addText(
+      (t) => t.setValue(this.plugin.settings.profileDir).onChange(async (v) => {
+        this.plugin.settings.profileDir = v.trim();
         await this.plugin.saveSettings();
       })
     );
