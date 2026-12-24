@@ -1,16 +1,21 @@
+mod browser;
 mod cdp;
 mod chaoxing;
-mod browser;
+mod cldisk;
 mod cli;
 mod crypto;
-mod images;
+mod files;
 mod sync;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "chaoxing-notes", version, about = "学习通笔记同步（加密/分片/图片）")]
+#[command(
+    name = "chaoxing-notes",
+    version,
+    about = "学习通笔记同步（加密/分片/图片）"
+)]
 struct Cli {
     /// 已登录学习通的 Chromium CDP 端点
     #[arg(long, default_value = "http://127.0.0.1:9222")]
@@ -47,6 +52,12 @@ pub enum Cmd {
         vault: PathBuf,
         #[arg(long, default_value_t = 10)]
         depth: u32,
+        /// 只处理含图片引用的笔记（用于把已有图片迁移到学习通）
+        #[arg(long)]
+        images_only: bool,
+        /// 全量重写：把 frontmatter 与原始路径一起加密上传（迁移用）
+        #[arg(long)]
+        full: bool,
     },
     /// 拉取一个文件夹（递归）
     Pull {

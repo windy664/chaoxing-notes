@@ -1,7 +1,7 @@
 //! 需要时自己拉起一个 Chromium（持久 profile），省去手动起浏览器。
 use anyhow::{anyhow, bail, Context, Result};
-use std::path::PathBuf;
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -53,7 +53,8 @@ pub fn profile_dir() -> PathBuf {
 pub fn spawn(headless: bool, profile: Option<PathBuf>) -> Result<Spawned> {
     let bin = find_chromium()?;
     let profile = profile.unwrap_or_else(profile_dir);
-    std::fs::create_dir_all(&profile).with_context(|| format!("创建 profile 目录失败: {}", profile.display()))?;
+    std::fs::create_dir_all(&profile)
+        .with_context(|| format!("创建 profile 目录失败: {}", profile.display()))?;
     // 清掉旧的端口文件，避免读到上一次的
     let port_file = profile.join("DevToolsActivePort");
     let _ = std::fs::remove_file(&port_file);
@@ -76,7 +77,11 @@ pub fn spawn(headless: bool, profile: Option<PathBuf>) -> Result<Spawned> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(20) {
         if let Ok(text) = std::fs::read_to_string(&port_file) {
-            if let Some(port) = text.lines().next().and_then(|s| s.trim().parse::<u16>().ok()) {
+            if let Some(port) = text
+                .lines()
+                .next()
+                .and_then(|s| s.trim().parse::<u16>().ok())
+            {
                 let cdp = format!("http://127.0.0.1:{port}");
                 return Ok(Spawned { child, cdp });
             }

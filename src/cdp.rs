@@ -1,11 +1,11 @@
 //! 极简 CDP 客户端：连接一个已登录的 Chromium，顺序执行命令。
-use anyhow::{Result, anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::net::TcpStream;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 pub struct Cdp {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -45,10 +45,9 @@ impl Cdp {
         let msg = json!({"id": id, "method": method, "params": params});
         self.ws.send(Message::Text(msg.to_string().into())).await?;
         loop {
-            let m = self
-                .ws
-                .next()
+            let m = tokio::time::timeout(std::time::Duration::from_secs(120), self.ws.next())
                 .await
+                .map_err(|_| anyhow!("CDP {method} 超时（120s 无响应）"))?
                 .ok_or_else(|| anyhow!("CDP 连接关闭"))??;
             let text = match m {
                 Message::Text(t) => t.to_string(),

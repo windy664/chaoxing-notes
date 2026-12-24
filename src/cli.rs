@@ -1,9 +1,9 @@
 //! `ru41 notes ...` 子命令实现。
-use crate::chaoxing::{Chaoxing, decode_note_text, sanitize_title, strip_frontmatter};
-use crate::{crypto, images, sync};
+use crate::chaoxing::{decode_note_text, sanitize_title, strip_frontmatter, Chaoxing};
 use crate::Cmd;
+use crate::{cldisk, crypto, files, sync};
 use anyhow::Result;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -34,22 +34,27 @@ pub async fn run(cdp: &str, cmd: &Cmd) -> Result<Value> {
             folder,
             vault,
             depth,
-        } => sync::run(&mut cx, folder, vault, *depth).await?,
+            images_only,
+            full,
+        } => sync::run(&mut cx, folder, vault, *depth, *images_only, *full).await?,
         Cmd::Pull { folder, out, depth } => {
             let key = crypto::load_key()?;
-            let mut manifest = images::load_local();
-            if manifest.images.is_empty() {
-                if let Some(m) = images::load_cloud(&mut cx, folder).await? {
+            let mut manifest = crate::files::load_local();
+            if manifest.files.is_empty() {
+                if let Some(m) = crate::files::load_cloud(&mut cx, folder).await? {
                     manifest = m;
-                    let _ = images::save_local(&manifest);
+                    let _ = crate::files::save_local(&manifest);
                 }
             }
-            if !manifest.images.is_empty() {
-                cx.ensure_cldisk().await?;
-                cx.cdp.nav(super::chaoxing::NOTE_BASE, 4000).await?;
-            }
+            let meta = if manifest.files.is_empty() {
+                None
+            } else {
+                let m = crate::cldisk::meta(&mut cx).await?;
+                crate::cldisk::back_to_notes(&mut cx).await?;
+                Some(m)
+            };
             let (pulled, folders) =
-                pull_folder(&mut cx, folder, out, *depth, &manifest, &key).await?;
+                pull_folder(&mut cx, folder, out, *depth, &manifest, &key, meta.as_ref()).await?;
             json!({"ok": true, "pulled": pulled, "folders": folders})
         }
         Cmd::Push {
@@ -104,8 +109,9 @@ async fn pull_folder(
     folder: &str,
     out: &Path,
     depth: u32,
-    manifest: &images::Manifest,
+    manifest: &crate::files::Manifest,
     key: &[u8; 32],
+    meta: Option<&crate::cldisk::Meta>,
 ) -> Result<(usize, usize)> {
     std::fs::create_dir_all(out)?;
     let notes = cx.list_notes(folder).await?;
@@ -126,7 +132,11 @@ async fn pull_folder(
             text.push_str(&decode_note_text(&raw)?);
             tokio::time::sleep(std::time::Duration::from_millis(80)).await;
         }
-        let text = images::restore_images(cx, out, &text, manifest, key).await?;
+        let text = if let Some(m) = meta {
+            crate::files::restore_refs(m, out, &text, manifest, key).await?
+        } else {
+            text
+        };
         std::fs::write(out.join(format!("{}.md", sanitize_title(&base))), text)?;
         pulled += 1;
     }
@@ -134,7 +144,16 @@ async fn pull_folder(
     if depth > 0 {
         for f in cx.list_folders(folder).await? {
             let sub = out.join(sanitize_title(&f.name));
-            let (p, s) = Box::pin(pull_folder(cx, &f.cid, &sub, depth - 1, manifest, key)).await?;
+            let (p, s) = Box::pin(pull_folder(
+                cx,
+                &f.cid,
+                &sub,
+                depth - 1,
+                manifest,
+                key,
+                meta,
+            ))
+            .await?;
             pulled += p;
             subdirs += 1 + s;
         }

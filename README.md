@@ -45,10 +45,19 @@ cp main.js manifest.json "$VAULT/.obsidian/plugins/chaoxing-notes/"
 ## 能力
 
 - 正文 AES-256-GCM + gzip + GBK 乱码；名称确定性加密（`锟名`）；
+- 正文内含 YAML frontmatter 与原始相对路径头（`<!--ru41-path:<base64url>-->`），
+  长标题/换设备不丢元数据；
 - 20000 字符上限自动分片，`pull` 自动合并；
-- 加密图片：`ru41-img:<id>` 占位 + 云盘密文 + 加密 `_manifest`；
+- **附件走云盘真·同路径目录**：图片、PDF、DOC、ZIP、音视频等所有非 md 文件都按
+  原相对路径建文件夹、内容加密上传；笔记里的 `![[x.png]]`、`[PDF](x.pdf)` 等
+  引用改写成 `![[ru41-file:<id>|x:<base64>]]` 占位，拉取时下载解密还原原写法；
+- 云盘不认的扩展名（如 `.canvas`）自动以 `<原名>.bin` 上传，还原仍用原名；
+- 云端加密 `_manifest` 同时记录文件映射与目录 id；新设备首次拉取会补齐缺失附件；
 - 删除/重命名 tombstone；分片数变化自动重建；
-- `bootstrap` 从云端现有笔记重建 state，避免重复上传；
+- `bootstrap` 从云端现有笔记重建 state，避免重复上传；带 `<!--ru41-path:...-->`
+  路径头的笔记按路径认领（hash 会因占位符不同，不参与判定）。
+- `run --full` 全量模式：上传全部非 md 文件（含未被引用的），并把完整正文
+  （含 frontmatter）重新加密上传；
 - 冲突写 `*.conflict-<ts>.md`。
 
 ## 测试

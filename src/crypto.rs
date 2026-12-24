@@ -3,13 +3,13 @@
 //! - 名称：HMAC 派生 nonce 的确定性加密 + GBK 乱码 (`锟名`)
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use anyhow::{Context, Result, anyhow, bail};
-use base64::Engine;
+use anyhow::{anyhow, bail, Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use encoding_rs::GBK;
-use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
+use flate2::Compression;
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use sha2::Sha256;
@@ -259,7 +259,10 @@ pub fn split_for_limit(body: &str, cjk: bool, gzip: bool) -> Result<Vec<String>>
             out.push(t.to_string());
             return Ok(());
         }
-        let mid = t.len() / 2;
+        let mut mid = t.len() / 2;
+        while mid > 1 && !t.is_char_boundary(mid) {
+            mid -= 1;
+        }
         let mut cut = t[..mid].rfind('\n').unwrap_or(0);
         if cut < 1000 {
             cut = t[mid..].find('\n').map(|i| mid + i).unwrap_or(mid);
@@ -332,6 +335,22 @@ mod tests {
             assert!(is_encoded_name(&a));
             assert_eq!(decode_name(&a, &key).unwrap(), s);
         }
+    }
+
+    #[test]
+    fn split_large_text_cjk_boundary() {
+        // 中文正文：中点必须落在字符边界，否则切分 panic（2026-12-24 全量迁移踩过）
+        let mut body = String::from("ab");
+        let mut x = 987654321u64;
+        for _ in 0..30000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            body.push(char::from_u32(0x4e00 + (x % 20000) as u32).unwrap());
+        }
+        let parts = split_for_limit(&body, true, true).unwrap();
+        assert!(parts.len() > 1, "parts={}", parts.len());
+        assert_eq!(parts.concat(), body);
     }
 
     #[test]
