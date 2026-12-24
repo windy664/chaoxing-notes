@@ -49,6 +49,8 @@ cp main.js manifest.json "$VAULT/.obsidian/plugins/chaoxing-notes/"
   长标题/换设备不丢元数据；
 - 写入走**纯 HTTP**：标题与正文编码进 Yjs 快照 `coopResource`（`createNote` /
   `noteEditLatest`），不逐篇驱动编辑器；编辑器只作失败回退；
+- **Cookie 模式**：`--cookies <cookies.json>`（ru41/chaoxing 插件格式）即可完全
+  不启动浏览器——笔记读写与云盘（rootdir/encstr/_token 从云盘首页解析）全走 HTTP；
 - 20000 字符上限自动分片，`pull` 自动合并；
 - **附件走云盘真·同路径目录**：图片、PDF、DOC、ZIP、音视频等所有非 md 文件都按
   原相对路径建文件夹、内容加密上传；笔记里的 `![[x.png]]`、`[PDF](x.pdf)` 等
