@@ -1,5 +1,5 @@
 //! 双向同步：本地 vault ↔ 学习通 Vault 文件夹。
-use crate::chaoxing::{sanitize_title, strip_frontmatter, Chaoxing, Folder, NOTE_BASE};
+use crate::chaoxing::{sanitize_title, strip_frontmatter, Chaoxing, Folder};
 use crate::{cldisk, crypto, files};
 use anyhow::Result;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

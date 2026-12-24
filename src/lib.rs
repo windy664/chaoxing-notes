@@ -11,6 +11,7 @@ pub mod cli;
 pub mod crypto;
 pub mod files;
 pub mod sync;
+pub mod ydoc;
 
 use clap::Subcommand;
 use std::path::PathBuf;

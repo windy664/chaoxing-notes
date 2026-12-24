@@ -1,4 +1,4 @@
-use chaoxing_notes::{Command, browser, cli};
+use chaoxing_notes::{browser, cli, Command};
 use clap::Parser;
 use std::path::PathBuf;
 

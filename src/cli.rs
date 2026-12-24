@@ -1,7 +1,7 @@
 //! `ru41 notes ...` 子命令实现。
 use crate::chaoxing::{decode_note_text, sanitize_title, strip_frontmatter, Chaoxing};
 use crate::Command;
-use crate::{cldisk, crypto, files, sync};
+use crate::{crypto, sync};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

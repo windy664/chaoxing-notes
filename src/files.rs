@@ -2,7 +2,7 @@
 use crate::chaoxing::Chaoxing;
 use crate::cldisk::{self, Meta};
 use crate::crypto;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hmac::{Hmac, Mac};

@@ -1,7 +1,8 @@
 //! 学习通云笔记（noteyd）读写：列表/详情/编辑器驱动。
 use crate::cdp::Cdp;
 use crate::crypto;
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
+use base64::Engine as _;
 use serde_json::Value;
 use tokio::time::{sleep, Duration};
 
@@ -215,7 +216,7 @@ impl Chaoxing {
         Ok(())
     }
 
-    pub async fn update_note(&mut self, cid: &str, title: &str, body: &str) -> Result<()> {
+    pub async fn update_note_editor(&mut self, cid: &str, title: &str, body: &str) -> Result<()> {
         let url = format!("https://noteyd.chaoxing.com/pc/{cid}?isEdit=1&type=1");
         let mut ready = false;
         for _ in 0..3 {
@@ -262,7 +263,123 @@ impl Chaoxing {
         Ok(())
     }
 
+    /// 学习通会话 Cookie 头（noteyd / 云盘共用）。
+    async fn cookie_header(&mut self) -> Result<String> {
+        let mut parts = Vec::new();
+        for (name, value, domain) in self.cdp.cookies().await? {
+            if domain.ends_with("chaoxing.com") || domain.ends_with("cldisk.com") {
+                parts.push(format!("{name}={value}"));
+            }
+        }
+        Ok(parts.join("; "))
+    }
+
+    /// 纯 HTTP 新建笔记：正文放进 Yjs 的 `coopResource`，不再驱动编辑器。
     pub async fn create_note(&mut self, folder: &str, title: &str, body: &str) -> Result<String> {
+        match self.create_note_http(folder, title, body).await {
+            Ok(cid) => Ok(cid),
+            Err(error) => {
+                eprintln!("[notes] HTTP 建笔记失败，回退编辑器：{error:#}");
+                self.create_note_editor(folder, title, body).await
+            }
+        }
+    }
+
+    /// 纯 HTTP 更新笔记（全量快照覆盖）。
+    pub async fn update_note(&mut self, cid: &str, title: &str, body: &str) -> Result<()> {
+        match self.update_note_http(cid, title, body).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("[notes] HTTP 更新笔记失败，回退编辑器：{error:#}");
+                self.update_note_editor(cid, title, body).await
+            }
+        }
+    }
+
+    async fn create_note_http(&mut self, folder: &str, title: &str, body: &str) -> Result<String> {
+        let cid = uuid();
+        let coop = base64::engine::general_purpose::STANDARD
+            .encode(crate::ydoc::build_update(title, body));
+        let params = note_params(folder, &coop, r#"{"cooperateVersion":1}"#);
+        let resp = self
+            .note_post(&format!("/pc/note_note/createNote?cid={cid}"), &params)
+            .await?;
+        ensure_note_ok(&resp, "建笔记")?;
+        Ok(cid)
+    }
+
+    async fn update_note_http(&mut self, cid: &str, title: &str, body: &str) -> Result<()> {
+        let detail = self
+            .note_get_http(&format!(
+                "/pc/note_note/getNoteDetail?cid={cid}&needCoopResource=0"
+            ))
+            .await?;
+        let folder = detail["msg"]["note"]["notebookCid"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let coop = base64::engine::general_purpose::STANDARD
+            .encode(crate::ydoc::build_update(title, body));
+        // 更新接口的 extension 带上存储标记（与编辑器一致）
+        let params = note_params(
+            &folder,
+            &coop,
+            r#"{"cooperateVersion":1,"storeType":"2","useMySQL":true}"#,
+        );
+        let resp = self
+            .note_post(&format!("/pc/note_note/{cid}/noteEditLatest"), &params)
+            .await?;
+        ensure_note_ok(&resp, "更新笔记")
+    }
+
+    async fn note_get_http(&mut self, path: &str) -> Result<Value> {
+        let cookie = self.cookie_header().await?;
+        let client = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0")
+            .build()?;
+        let raw = client
+            .get(format!("https://noteyd.chaoxing.com{path}"))
+            .header("Cookie", cookie)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .send()
+            .await?
+            .text()
+            .await?;
+        serde_json::from_str(&raw).map_err(|_| {
+            anyhow!(
+                "笔记接口返回非 JSON: {}",
+                raw.chars().take(200).collect::<String>()
+            )
+        })
+    }
+
+    async fn note_post(&mut self, path: &str, params: &[(&str, String)]) -> Result<Value> {
+        let cookie = self.cookie_header().await?;
+        let client = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0")
+            .build()?;
+        let resp = client
+            .post(format!("https://noteyd.chaoxing.com{path}"))
+            .header("Cookie", cookie)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .form(params)
+            .send()
+            .await?;
+        let raw = resp.text().await?;
+        serde_json::from_str(&raw).map_err(|_| {
+            anyhow::anyhow!(
+                "笔记接口返回非 JSON: {}",
+                raw.chars().take(200).collect::<String>()
+            )
+        })
+    }
+
+    pub async fn create_note_editor(
+        &mut self,
+        folder: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String> {
         let key = crate::crypto::load_key().ok();
         let wanted = key
             .as_ref()
@@ -364,6 +481,35 @@ pub fn encode_component(s: &str) -> String {
         }
     }
     out
+}
+
+fn note_params(notebook: &str, coop: &str, extension: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("title", String::new()),
+        ("encode", "0".into()),
+        ("content", String::new()),
+        ("files_url", String::new()),
+        ("attachment", String::new()),
+        ("rtf_content", String::new()),
+        ("_t", now_ms().to_string()),
+        ("isRichText", "1".into()),
+        ("isCooperate", "1".into()),
+        ("notebookCid", notebook.to_string()),
+        ("extension", extension.to_string()),
+        ("isNewNote", "1".into()),
+        ("coopResource", coop.to_string()),
+        ("sort", String::new()),
+        ("cooperatorPuids", String::new()),
+        ("openInviteSign", "0".into()),
+    ]
+}
+
+fn ensure_note_ok(v: &Value, what: &str) -> Result<()> {
+    if v["result"].as_i64() == Some(1) {
+        Ok(())
+    } else {
+        bail!("{what}失败: {v}")
+    }
 }
 
 pub fn now_ms() -> u128 {
