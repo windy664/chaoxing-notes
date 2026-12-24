@@ -196,6 +196,7 @@ pub async fn run(
     images_only: bool,
     full: bool,
 ) -> Result<serde_json::Value> {
+    let _lock = crate::lock::acquire().await?;
     let key = crypto::load_key()?;
     let mut manifest = files::load_local();
     if manifest.files.is_empty() {
@@ -541,6 +542,7 @@ pub async fn bootstrap(
     vault: &Path,
     depth: u32,
 ) -> Result<serde_json::Value> {
+    let _lock = crate::lock::acquire().await?;
     let key = crypto::load_key()?;
     let mut state = load_state();
     let (folders, remote_notes) = remote_index(cx, vault_cid, depth).await?;

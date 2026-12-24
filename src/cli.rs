@@ -38,6 +38,7 @@ pub async fn run(cdp: &str, cmd: &Command) -> Result<Value> {
             full,
         } => sync::run(&mut cx, folder, vault, *depth, *images_only, *full).await?,
         Command::Pull { folder, out, depth } => {
+            let _lock = crate::lock::acquire().await?;
             let key = crypto::load_key()?;
             let mut manifest = crate::files::load_local();
             if manifest.files.is_empty() {
@@ -62,6 +63,7 @@ pub async fn run(cdp: &str, cmd: &Command) -> Result<Value> {
             file,
             title,
         } => {
+            let _lock = crate::lock::acquire().await?;
             let text = std::fs::read_to_string(file)?;
             let body = strip_frontmatter(&text);
             let base = title.clone().unwrap_or_else(|| {
