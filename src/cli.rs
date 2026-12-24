@@ -1,16 +1,16 @@
 //! `ru41 notes ...` 子命令实现。
 use crate::chaoxing::{decode_note_text, sanitize_title, strip_frontmatter, Chaoxing};
-use crate::Cmd;
+use crate::Command;
 use crate::{cldisk, crypto, files, sync};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub async fn run(cdp: &str, cmd: &Cmd) -> Result<Value> {
+pub async fn run(cdp: &str, cmd: &Command) -> Result<Value> {
     let mut cx = Chaoxing::open(cdp).await?;
     let out = match cmd {
-        Cmd::Folders { parent } => {
+        Command::Folders { parent } => {
             let list = cx.list_folders(parent).await?;
             let arr: Vec<_> = list
                 .iter()
@@ -18,26 +18,26 @@ pub async fn run(cdp: &str, cmd: &Cmd) -> Result<Value> {
                 .collect();
             Value::Array(arr)
         }
-        Cmd::Status => match cx.find_folder("Vault").await? {
+        Command::Status => match cx.find_folder("Vault").await? {
             Some(v) => {
                 let count = cx.notebook_count(&v.cid).await?;
                 json!({"ok": true, "folder": "Vault", "cid": v.cid, "notes": count})
             }
             None => json!({"ok": true, "folder": null}),
         },
-        Cmd::Bootstrap {
+        Command::Bootstrap {
             folder,
             vault,
             depth,
         } => sync::bootstrap(&mut cx, folder, vault, *depth).await?,
-        Cmd::Run {
+        Command::Run {
             folder,
             vault,
             depth,
             images_only,
             full,
         } => sync::run(&mut cx, folder, vault, *depth, *images_only, *full).await?,
-        Cmd::Pull { folder, out, depth } => {
+        Command::Pull { folder, out, depth } => {
             let key = crypto::load_key()?;
             let mut manifest = crate::files::load_local();
             if manifest.files.is_empty() {
@@ -57,7 +57,7 @@ pub async fn run(cdp: &str, cmd: &Cmd) -> Result<Value> {
                 pull_folder(&mut cx, folder, out, *depth, &manifest, &key, meta.as_ref()).await?;
             json!({"ok": true, "pulled": pulled, "folders": folders})
         }
-        Cmd::Push {
+        Command::Push {
             folder,
             file,
             title,
@@ -91,11 +91,11 @@ pub async fn run(cdp: &str, cmd: &Cmd) -> Result<Value> {
             }
             json!({"ok": true, "parts": n, "cids": cids})
         }
-        Cmd::Mkfolder { parent, name } => {
+        Command::Mkfolder { parent, name } => {
             let cid = cx.create_folder(parent, name).await?;
             json!({"ok": true, "cid": cid})
         }
-        Cmd::Rmfolder { cid } => {
+        Command::Rmfolder { cid } => {
             cx.delete_folder(cid).await?;
             json!({"ok": true})
         }
