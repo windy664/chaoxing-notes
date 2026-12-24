@@ -47,6 +47,8 @@ cp main.js manifest.json "$VAULT/.obsidian/plugins/chaoxing-notes/"
 - 正文 AES-256-GCM + gzip + GBK 乱码；名称确定性加密（`锟名`）；
 - 正文内含 YAML frontmatter 与原始相对路径头（`<!--ru41-path:<base64url>-->`），
   长标题/换设备不丢元数据；
+- 写入走**纯 HTTP**：标题与正文编码进 Yjs 快照 `coopResource`（`createNote` /
+  `noteEditLatest`），不逐篇驱动编辑器；编辑器只作失败回退；
 - 20000 字符上限自动分片，`pull` 自动合并；
 - **附件走云盘真·同路径目录**：图片、PDF、DOC、ZIP、音视频等所有非 md 文件都按
   原相对路径建文件夹、内容加密上传；笔记里的 `![[x.png]]`、`[PDF](x.pdf)` 等
