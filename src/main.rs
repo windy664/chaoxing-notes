@@ -21,6 +21,9 @@ struct Cli {
     /// 拉起的 Chromium profile 目录（默认 ~/.local/state/chaoxing-notes/browser-profile）
     #[arg(long)]
     profile_dir: Option<PathBuf>,
+    /// 学习通 cookies.json（ru41/chaoxing 插件格式）：给了就走纯 HTTP，不启动浏览器
+    #[arg(long)]
+    cookies: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Command,
 }
@@ -43,7 +46,11 @@ async fn main() {
         Some(s) => s.cdp.clone(),
         None => cli.cdp.clone(),
     };
-    match cli::run(&cdp, &cli.cmd).await {
+    let result = match cli.cookies.as_deref() {
+        Some(path) => cli::run_opts(&cdp, Some(path), &cli.cmd).await,
+        None => cli::run(&cdp, &cli.cmd).await,
+    };
+    match result {
         Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
         Err(e) => {
             eprintln!("error: {e:#}");

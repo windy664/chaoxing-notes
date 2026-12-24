@@ -8,7 +8,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub async fn run(cdp: &str, cmd: &Command) -> Result<Value> {
-    let mut cx = Chaoxing::open(cdp).await?;
+    run_opts(cdp, None, cmd).await
+}
+
+/// 与 [`run`] 相同，但可以指定 cookie 文件（纯 HTTP，无需浏览器）。
+pub async fn run_opts(cdp: &str, cookies: Option<&std::path::Path>, cmd: &Command) -> Result<Value> {
+    let mut cx = match cookies {
+        Some(path) => Chaoxing::open_cookies(path).await?,
+        None => Chaoxing::open(cdp).await?,
+    };
     let out = match cmd {
         Command::Folders { parent } => {
             let list = cx.list_folders(parent).await?;
@@ -102,7 +110,9 @@ pub async fn run(cdp: &str, cmd: &Command) -> Result<Value> {
             json!({"ok": true})
         }
     };
-    cx.cdp.close().await;
+    if let Some(cdp) = cx.cdp.as_mut() {
+        cdp.close().await;
+    }
     Ok(out)
 }
 

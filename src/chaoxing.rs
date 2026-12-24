@@ -9,7 +9,27 @@ use tokio::time::{sleep, Duration};
 pub const NOTE_BASE: &str = "https://noteyd.chaoxing.com/pc/note_notebook/myNotebooksLatest";
 
 pub struct Chaoxing {
-    pub cdp: Cdp,
+    /// 浏览器模式（编辑器回退、云盘 token 抓取仍可用）。
+    pub cdp: Option<Cdp>,
+    /// Cookie 模式：纯 HTTP，服务器无需 Chromium。
+    http: Option<HttpSession>,
+    /// 从云盘首页解析出的会话信息（两种模式都会缓存）。
+    pub cldisk: Option<crate::cldisk::CldiskInfo>,
+}
+
+pub struct HttpSession {
+    client: reqwest::Client,
+    cookie: String,
+}
+
+impl HttpSession {
+    fn cookies(&self) -> std::collections::HashMap<String, String> {
+        self.cookie
+            .split(';')
+            .filter_map(|kv| kv.trim().split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -27,6 +47,13 @@ pub struct NoteItem {
     pub content: String,
 }
 
+#[derive(Debug, serde::Deserialize)]
+struct PersistedCookie {
+    domain: String,
+    name: String,
+    value: String,
+}
+
 impl Chaoxing {
     pub async fn open(cdp_base: &str) -> Result<Self> {
         let mut cdp = Cdp::connect(cdp_base).await?;
@@ -35,18 +62,82 @@ impl Chaoxing {
         if title.contains("登录") {
             bail!("学习通会话无效，请在浏览器里登录后再试");
         }
-        Ok(Self { cdp })
+        Ok(Self {
+            cdp: Some(cdp),
+            http: None,
+            cldisk: None,
+        })
+    }
+
+    /// Cookie 模式：读 ru41/chaoxing 插件的 cookies.json，纯 HTTP 跑全部笔记操作。
+    pub async fn open_cookies(path: &std::path::Path) -> Result<Self> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| anyhow!("读取 cookie 文件失败 {}: {e}", path.display()))?;
+        let list: Vec<PersistedCookie> = serde_json::from_str(&raw)
+            .map_err(|e| anyhow!("cookie 文件不是 JSON 数组: {e}"))?;
+        let mut parts = Vec::new();
+        for c in list {
+            if c.domain.ends_with("chaoxing.com") || c.domain.ends_with("cldisk.com") {
+                parts.push(format!("{}={}", c.name, c.value));
+            }
+        }
+        if parts.is_empty() {
+            bail!("cookie 文件里没有 chaoxing/cldisk 的 Cookie");
+        }
+        let session = HttpSession {
+            client: reqwest::Client::builder()
+                .user_agent("Mozilla/5.0")
+                .build()?,
+            cookie: parts.join("; "),
+        };
+        let cx = Self {
+            cdp: None,
+            http: Some(session),
+            cldisk: None,
+        };
+        Ok(cx)
+    }
+
+    pub fn has_browser(&self) -> bool {
+        self.cdp.is_some()
     }
 
     async fn api_get(&mut self, path: &str) -> Result<Value> {
+        if let Some(http) = &self.http {
+            let raw = http
+                .client
+                .get(format!("https://noteyd.chaoxing.com{path}"))
+                .header("Cookie", &http.cookie)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .send()
+                .await?
+                .text()
+                .await?;
+            return Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"__raw": raw})));
+        }
+        let cdp = self.cdp.as_mut().ok_or_else(|| anyhow!("没有可用会话"))?;
         let p = serde_json::to_string(path)?;
         let js = format!(
             "fetch({p},{{credentials:'include',headers:{{'X-Requested-With':'XMLHttpRequest'}}}}).then(async r=>{{const t=await r.text();try{{return JSON.parse(t)}}catch{{return {{__raw:t}}}}}})"
         );
-        self.cdp.eval(&js).await
+        cdp.eval(&js).await
     }
 
     async fn api_post(&mut self, path: &str, params: &[(&str, String)]) -> Result<Value> {
+        if let Some(http) = &self.http {
+            let raw = http
+                .client
+                .post(format!("https://noteyd.chaoxing.com{path}"))
+                .header("Cookie", &http.cookie)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .form(params)
+                .send()
+                .await?
+                .text()
+                .await?;
+            return Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"__raw": raw})));
+        }
+        let cdp = self.cdp.as_mut().ok_or_else(|| anyhow!("没有可用会话"))?;
         let p = serde_json::to_string(path)?;
         let obj: serde_json::Map<String, Value> = params
             .iter()
@@ -56,22 +147,49 @@ impl Chaoxing {
         let js = format!(
             "fetch({p},{{method:'POST',credentials:'include',headers:{{'X-Requested-With':'XMLHttpRequest','Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'}},body:new URLSearchParams({body})}}).then(async r=>{{const t=await r.text();try{{return JSON.parse(t)}}catch{{return {{__raw:t}}}}}})"
         );
-        self.cdp.eval(&js).await
+        cdp.eval(&js).await
     }
 
-    /// 打开一次云盘（cldisk），让浏览器拿到 cldisk 域 cookie（下载图片要用）。
+    /// 建立云盘会话：浏览器模式走页面导航；Cookie 模式直接抓云盘首页变量。
     pub async fn ensure_cldisk(&mut self) -> Result<()> {
-        self.cdp
-            .nav("https://i.chaoxing.com/base?ws=1", 5000)
-            .await?;
-        let pan = self
-            .cdp
+        if self.cldisk.is_some() {
+            return Ok(());
+        }
+        if let Some(http) = &self.http {
+            let html = http
+                .client
+                .get("https://pan-yz.cldisk.com/pcuserpan/index")
+                .header("Cookie", &http.cookie)
+                .send()
+                .await?
+                .text()
+                .await?;
+            let pick = |key: &str| -> Option<String> {
+                let re = regex::Regex::new(&format!(r#"{key}\s*=\s*"([^"]*)""#)).ok()?;
+                re.captures(&html).map(|c| c[1].to_string())
+            };
+            let cookies = http.cookies();
+            let info = crate::cldisk::CldiskInfo {
+                root_id: pick("rootdir").ok_or_else(|| anyhow!("云盘首页缺少 rootdir"))?,
+                root_enc: pick("encstr").ok_or_else(|| anyhow!("云盘首页缺少 encstr"))?,
+                pan_token: pick("_token").ok_or_else(|| anyhow!("云盘首页缺少 _token"))?,
+                puid: cookies.get("_uid").cloned().unwrap_or_default(),
+                fid: cookies.get("fid").cloned().unwrap_or_default(),
+                p_token: cookies.get("p_auth_token").cloned().unwrap_or_default(),
+                cx_token: cookies.get("cx_p_token").cloned().unwrap_or_default(),
+            };
+            self.cldisk = Some(info);
+            return Ok(());
+        }
+        let cdp = self.cdp.as_mut().ok_or_else(|| anyhow!("没有可用会话"))?;
+        cdp.nav("https://i.chaoxing.com/base?ws=1", 5000).await?;
+        let pan = cdp
             .eval_str(
                 r"(()=>{const e=[...document.querySelectorAll('[onclick*=setUrl]')].find(x=>/云盘/.test(x.getAttribute('name')||x.innerText));if(!e)return '';const m=(e.getAttribute('onclick')||'').match(/setUrl\('[^']*','([^']+)'/);return m?m[1]:''})()",
             )
             .await?;
         if pan.starts_with("http") {
-            self.cdp.nav(&pan, 6000).await?;
+            cdp.nav(&pan, 6000).await?;
         }
         Ok(())
     }
@@ -217,13 +335,16 @@ impl Chaoxing {
     }
 
     pub async fn update_note_editor(&mut self, cid: &str, title: &str, body: &str) -> Result<()> {
+        let cdp = self
+            .cdp
+            .as_mut()
+            .ok_or_else(|| anyhow!("Cookie 模式没有可用的编辑器回退"))?;
         let url = format!("https://noteyd.chaoxing.com/pc/{cid}?isEdit=1&type=1");
         let mut ready = false;
         for _ in 0..3 {
-            self.cdp.nav(&url, 5000).await?;
+            cdp.nav(&url, 5000).await?;
             for _ in 0..20 {
-                let has = self
-                    .cdp
+                let has = cdp
                     .eval("!!document.querySelector('.ProseMirror')")
                     .await?;
                 if has.as_bool() == Some(true) {
@@ -240,23 +361,23 @@ impl Chaoxing {
             bail!("编辑页没有加载");
         }
         let t = serde_json::to_string(title)?;
-        self.cdp
+        cdp
             .eval(&format!(
                 "(()=>{{const t=document.querySelector('textarea.noteTitle');if(t){{t.focus();t.value={t};t.dispatchEvent(new Event('input',{{bubbles:true}}));t.dispatchEvent(new Event('change',{{bubbles:true}}));}}}})()"
             ))
             .await?;
-        self.cdp
+        cdp
             .eval("document.querySelector('.ProseMirror').focus()")
             .await?;
-        self.cdp.eval("document.execCommand('selectAll')").await?;
+        cdp.eval("document.execCommand('selectAll')").await?;
         let chars: Vec<char> = body.chars().collect();
         for chunk in chars.chunks(3000) {
             let s: String = chunk.iter().collect();
-            self.cdp.insert_text(&s).await?;
+            cdp.insert_text(&s).await?;
             sleep(Duration::from_millis(120)).await;
         }
         sleep(Duration::from_millis(2500)).await;
-        self.cdp
+        cdp
             .click_js("document.querySelector('#y-finish')")
             .await?;
         sleep(Duration::from_millis(6000)).await;
@@ -264,9 +385,13 @@ impl Chaoxing {
     }
 
     /// 学习通会话 Cookie 头（noteyd / 云盘共用）。
-    async fn cookie_header(&mut self) -> Result<String> {
+    pub(crate) async fn cookie_header(&mut self) -> Result<String> {
+        if let Some(http) = &self.http {
+            return Ok(http.cookie.clone());
+        }
+        let cdp = self.cdp.as_mut().ok_or_else(|| anyhow!("没有可用会话"))?;
         let mut parts = Vec::new();
-        for (name, value, domain) in self.cdp.cookies().await? {
+        for (name, value, domain) in cdp.cookies().await? {
             if domain.ends_with("chaoxing.com") || domain.ends_with("cldisk.com") {
                 parts.push(format!("{name}={value}"));
             }
@@ -380,6 +505,10 @@ impl Chaoxing {
         title: &str,
         body: &str,
     ) -> Result<String> {
+        anyhow::ensure!(
+            self.cdp.is_some(),
+            "Cookie 模式没有可用的编辑器回退（HTTP 写入失败时无法兜底）"
+        );
         let key = crate::crypto::load_key().ok();
         let wanted = key
             .as_ref()
@@ -392,53 +521,52 @@ impl Chaoxing {
         }
         let before: std::collections::HashSet<String> =
             existing.iter().map(|n| n.cid.clone()).collect();
-        let url = format!(
-            "https://noteyd.chaoxing.com/pc/note_notebook/jumpToAddNote?notebookCid={folder}&showRichTextEidtor=1"
-        );
-        let mut ready = false;
-        for _ in 0..3 {
-            self.cdp.nav(&url, 5000).await?;
-            for _ in 0..20 {
-                let has = self
-                    .cdp
-                    .eval("!!document.querySelector('textarea.noteTitle')")
-                    .await?;
-                if has.as_bool() == Some(true) {
-                    ready = true;
+        {
+            let cdp = self.cdp.as_mut().expect("cdp checked");
+            let url = format!(
+                "https://noteyd.chaoxing.com/pc/note_notebook/jumpToAddNote?notebookCid={folder}&showRichTextEidtor=1"
+            );
+            let mut ready = false;
+            for _ in 0..3 {
+                cdp.nav(&url, 5000).await?;
+                for _ in 0..20 {
+                    let has = cdp
+                        .eval("!!document.querySelector('textarea.noteTitle')")
+                        .await?;
+                    if has.as_bool() == Some(true) {
+                        ready = true;
+                        break;
+                    }
+                    sleep(Duration::from_millis(500)).await;
+                }
+                if ready {
                     break;
                 }
-                sleep(Duration::from_millis(500)).await;
             }
-            if ready {
-                break;
+            if !ready {
+                bail!("编辑器没有标题输入框（页面未加载）");
             }
+            sleep(Duration::from_millis(600)).await;
+            let t = serde_json::to_string(title)?;
+            let ok = cdp
+                .eval(&format!(
+                    "(()=>{{const t=document.querySelector('textarea.noteTitle');if(!t)return false;t.focus();t.value={t};t.dispatchEvent(new Event('input',{{bubbles:true}}));t.dispatchEvent(new Event('change',{{bubbles:true}}));return true;}})()"
+                ))
+                .await?;
+            if ok.as_bool() != Some(true) {
+                bail!("编辑器没有标题输入框");
+            }
+            cdp.eval("document.querySelector('.ProseMirror')&&document.querySelector('.ProseMirror').focus()").await?;
+            // 必须按字符切，按字节切会把多字节汉字的边界劈开
+            let chars: Vec<char> = body.chars().collect();
+            for chunk in chars.chunks(3000) {
+                let s: String = chunk.iter().collect();
+                cdp.insert_text(&s).await?;
+                sleep(Duration::from_millis(120)).await;
+            }
+            sleep(Duration::from_millis(700)).await;
+            cdp.click_js("document.querySelector('#y-finish')").await?;
         }
-        if !ready {
-            bail!("编辑器没有标题输入框（页面未加载）");
-        }
-        sleep(Duration::from_millis(600)).await;
-        let t = serde_json::to_string(title)?;
-        let ok = self
-            .cdp
-            .eval(&format!(
-                "(()=>{{const t=document.querySelector('textarea.noteTitle');if(!t)return false;t.focus();t.value={t};t.dispatchEvent(new Event('input',{{bubbles:true}}));t.dispatchEvent(new Event('change',{{bubbles:true}}));return true;}})()"
-            ))
-            .await?;
-        if ok.as_bool() != Some(true) {
-            bail!("编辑器没有标题输入框");
-        }
-        self.cdp.eval("document.querySelector('.ProseMirror')&&document.querySelector('.ProseMirror').focus()").await?;
-        // 必须按字符切，按字节切会把多字节汉字的边界劈开
-        let chars: Vec<char> = body.chars().collect();
-        for chunk in chars.chunks(3000) {
-            let s: String = chunk.iter().collect();
-            self.cdp.insert_text(&s).await?;
-            sleep(Duration::from_millis(120)).await;
-        }
-        sleep(Duration::from_millis(700)).await;
-        self.cdp
-            .click_js("document.querySelector('#y-finish')")
-            .await?;
         // 编辑器的「完成」可能回到笔记本列表，也可能停在编辑页：以服务端新增的笔记为准
         for _ in 0..40 {
             sleep(Duration::from_millis(500)).await;
@@ -448,14 +576,16 @@ impl Chaoxing {
                 }
             }
         }
-        let body = self
-            .cdp
-            .eval_str("document.body.innerText")
-            .await
-            .unwrap_or_default();
+        let (url, body) = match self.cdp.as_mut() {
+            Some(cdp) => (
+                cdp.url().await.unwrap_or_default(),
+                cdp.eval_str("document.body.innerText").await.unwrap_or_default(),
+            ),
+            None => (String::new(), String::new()),
+        };
         bail!(
             "创建笔记超时 url={} body={}",
-            self.cdp.url().await.unwrap_or_default(),
+            url,
             body.chars().take(120).collect::<String>()
         );
     }

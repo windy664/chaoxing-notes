@@ -86,3 +86,12 @@ pub enum Command {
 pub async fn cli_run(cdp: &str, cmd: &Command) -> anyhow::Result<serde_json::Value> {
     cli::run(cdp, cmd).await
 }
+
+/// 同上，但可以走 cookie 文件（纯 HTTP，服务器无需 Chromium）。
+pub async fn cli_run_with_cookies(
+    cdp: &str,
+    cookies: &std::path::Path,
+    cmd: &Command,
+) -> anyhow::Result<serde_json::Value> {
+    cli::run_opts(cdp, Some(cookies), cmd).await
+}

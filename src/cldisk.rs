@@ -11,6 +11,18 @@ pub fn id_str(v: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// Cookie 模式从云盘首页解析出的一次性会话信息。
+#[derive(Clone, Debug)]
+pub struct CldiskInfo {
+    pub root_id: String,
+    pub root_enc: String,
+    pub pan_token: String,
+    pub puid: String,
+    pub fid: String,
+    pub p_token: String,
+    pub cx_token: String,
+}
+
 #[derive(Clone)]
 pub struct Meta {
     pub cookie: String,
@@ -25,18 +37,30 @@ pub struct Meta {
 
 pub async fn meta(cx: &mut Chaoxing) -> Result<Meta> {
     cx.ensure_cldisk().await?;
-    let root_id = cx.cdp.eval_str("String(getCurrentFolderId())").await?;
-    let cx_token = cx
-        .cdp
+    if let Some(info) = cx.cldisk.clone() {
+        let cookie = cx.cookie_header().await?;
+        return Ok(Meta {
+            chaoxing_cookie: cookie.clone(),
+            cookie,
+            p_token: info.p_token,
+            root_id: info.root_id,
+            root_enc: info.root_enc,
+            cx_token: info.cx_token,
+            puid: info.puid,
+            fid: info.fid,
+        });
+    }
+    let cdp = cx.cdp.as_mut().ok_or_else(|| anyhow!("没有可用会话"))?;
+    let root_id = cdp.eval_str("String(getCurrentFolderId())").await?;
+    let cx_token = cdp
         .eval_str("typeof cx_p_token!=='undefined'?String(cx_p_token):''")
         .await?;
-    let root_enc = cx
-        .cdp
+    let root_enc = cdp
         .eval_str(
             "(()=>{const r=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('listres'));const u=r[r.length-1]||'';const m=u.match(/[?&]enc=([^&]*)/);return m?m[1]:''})()",
         )
         .await?;
-    let cookies = cx.cdp.cookies().await?;
+    let cookies = cdp.cookies().await?;
     let mut ck: HashMap<String, String> = HashMap::new();
     let mut ch: HashMap<String, String> = HashMap::new();
     let mut p_token = String::new();
@@ -223,6 +247,8 @@ pub async fn download(meta: &Meta, resid: &str, encrypted_id: &str) -> Result<Ve
 }
 
 pub async fn back_to_notes(cx: &mut Chaoxing) -> Result<()> {
-    cx.cdp.nav(NOTE_BASE, 4000).await?;
+    if let Some(cdp) = cx.cdp.as_mut() {
+        cdp.nav(NOTE_BASE, 4000).await?;
+    }
     Ok(())
 }
