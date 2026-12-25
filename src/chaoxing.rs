@@ -45,6 +45,8 @@ pub struct NoteItem {
     pub cid: String,
     pub title: String,
     pub content: String,
+    /// 平台侧的更新时间（毫秒）；用于增量同步跳过未变化的笔记。
+    pub update_time: i64,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -73,8 +75,8 @@ impl Chaoxing {
     pub async fn open_cookies(path: &std::path::Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| anyhow!("读取 cookie 文件失败 {}: {e}", path.display()))?;
-        let list: Vec<PersistedCookie> = serde_json::from_str(&raw)
-            .map_err(|e| anyhow!("cookie 文件不是 JSON 数组: {e}"))?;
+        let list: Vec<PersistedCookie> =
+            serde_json::from_str(&raw).map_err(|e| anyhow!("cookie 文件不是 JSON 数组: {e}"))?;
         let mut parts = Vec::new();
         for c in list {
             if c.domain.ends_with("chaoxing.com") || c.domain.ends_with("cldisk.com") {
@@ -113,7 +115,9 @@ impl Chaoxing {
                 .await?
                 .text()
                 .await?;
-            return Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"__raw": raw})));
+            return Ok(
+                serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"__raw": raw}))
+            );
         }
         let cdp = self.cdp.as_mut().ok_or_else(|| anyhow!("没有可用会话"))?;
         let p = serde_json::to_string(path)?;
@@ -135,7 +139,9 @@ impl Chaoxing {
                 .await?
                 .text()
                 .await?;
-            return Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"__raw": raw})));
+            return Ok(
+                serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"__raw": raw}))
+            );
         }
         let cdp = self.cdp.as_mut().ok_or_else(|| anyhow!("没有可用会话"))?;
         let p = serde_json::to_string(path)?;
@@ -253,6 +259,7 @@ impl Chaoxing {
                 cid: n["cid"].as_str().unwrap_or("").to_string(),
                 title,
                 content: n["content"].as_str().unwrap_or("").to_string(),
+                update_time: n["updateTime"].as_i64().unwrap_or(0),
             });
         }
         Ok(out)
@@ -344,9 +351,7 @@ impl Chaoxing {
         for _ in 0..3 {
             cdp.nav(&url, 5000).await?;
             for _ in 0..20 {
-                let has = cdp
-                    .eval("!!document.querySelector('.ProseMirror')")
-                    .await?;
+                let has = cdp.eval("!!document.querySelector('.ProseMirror')").await?;
                 if has.as_bool() == Some(true) {
                     ready = true;
                     break;
@@ -366,8 +371,7 @@ impl Chaoxing {
                 "(()=>{{const t=document.querySelector('textarea.noteTitle');if(t){{t.focus();t.value={t};t.dispatchEvent(new Event('input',{{bubbles:true}}));t.dispatchEvent(new Event('change',{{bubbles:true}}));}}}})()"
             ))
             .await?;
-        cdp
-            .eval("document.querySelector('.ProseMirror').focus()")
+        cdp.eval("document.querySelector('.ProseMirror').focus()")
             .await?;
         cdp.eval("document.execCommand('selectAll')").await?;
         let chars: Vec<char> = body.chars().collect();
@@ -377,9 +381,7 @@ impl Chaoxing {
             sleep(Duration::from_millis(120)).await;
         }
         sleep(Duration::from_millis(2500)).await;
-        cdp
-            .click_js("document.querySelector('#y-finish')")
-            .await?;
+        cdp.click_js("document.querySelector('#y-finish')").await?;
         sleep(Duration::from_millis(6000)).await;
         Ok(())
     }
@@ -579,7 +581,9 @@ impl Chaoxing {
         let (url, body) = match self.cdp.as_mut() {
             Some(cdp) => (
                 cdp.url().await.unwrap_or_default(),
-                cdp.eval_str("document.body.innerText").await.unwrap_or_default(),
+                cdp.eval_str("document.body.innerText")
+                    .await
+                    .unwrap_or_default(),
             ),
             None => (String::new(), String::new()),
         };

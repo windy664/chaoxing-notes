@@ -12,7 +12,11 @@ pub async fn run(cdp: &str, cmd: &Command) -> Result<Value> {
 }
 
 /// 与 [`run`] 相同，但可以指定 cookie 文件（纯 HTTP，无需浏览器）。
-pub async fn run_opts(cdp: &str, cookies: Option<&std::path::Path>, cmd: &Command) -> Result<Value> {
+pub async fn run_opts(
+    cdp: &str,
+    cookies: Option<&std::path::Path>,
+    cmd: &Command,
+) -> Result<Value> {
     let mut cx = match cookies {
         Some(path) => Chaoxing::open_cookies(path).await?,
         None => Chaoxing::open(cdp).await?,

@@ -28,6 +28,9 @@ pub struct FileState {
     pub images_migrated: bool,
     #[serde(default)]
     pub full: bool,
+    /// 上次拉取时云端这篇笔记的 max(updateTime)；相同则跳过详情请求。
+    #[serde(default)]
+    pub remote_update: Option<i64>,
 }
 
 fn state_path() -> PathBuf {
@@ -117,6 +120,8 @@ struct RemoteNote {
     base: String,
     parts: Vec<(usize, String)>,
     folder_path: String,
+    /// 所有分片里最大的平台更新时间。
+    max_update: i64,
 }
 
 async fn remote_index(
@@ -149,16 +154,22 @@ fn rec_remote<'a>(
 ) -> futures_util::future::BoxFuture<'a, Result<()>> {
     Box::pin(async move {
         let list = cx.list_notes(cid).await?;
-        let mut groups: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+        let mut groups: BTreeMap<String, Vec<(usize, String, i64)>> = BTreeMap::new();
         for n in list {
             let (base, part) = split_part(&n.title);
-            groups.entry(base).or_default().push((part, n.cid));
+            groups
+                .entry(base)
+                .or_default()
+                .push((part, n.cid, n.update_time));
         }
-        for (base, mut parts) in groups {
+        for (base, mut grouped) in groups {
             if base == "_manifest" {
                 continue;
             }
-            parts.sort_by_key(|(p, _)| *p);
+            grouped.sort_by_key(|(p, _, _)| *p);
+            let max_update = grouped.iter().map(|(_, _, t)| *t).max().unwrap_or(0);
+            let parts: Vec<(usize, String)> =
+                grouped.iter().map(|(p, c, _)| (*p, c.clone())).collect();
             let rel = if path.is_empty() {
                 format!("{base}.md")
             } else {
@@ -169,6 +180,7 @@ fn rec_remote<'a>(
                 base,
                 parts,
                 folder_path: path.to_string(),
+                max_update,
             });
         }
         if depth > 0 {
@@ -403,6 +415,7 @@ pub async fn run(
                 parts: n,
                 images_migrated: img_migrated,
                 full: write_full,
+                remote_update: None,
             },
         );
         // 每篇落盘：中断后重跑能续上，不会重复上传
@@ -419,11 +432,25 @@ pub async fn run(
         .iter()
         .flat_map(|(rel, f)| f.cids.iter().map(move |c| (c.clone(), rel.clone())))
         .collect();
+    let mut skipped = 0usize;
     for rn in &remote_notes {
         let mut rel = cid_to_rel
             .get(&rn.parts[0].1)
             .cloned()
             .unwrap_or_else(|| rn.rel.clone());
+        // 本地干净且平台更新时间没变：整篇跳过详情请求（增量同步的关键）
+        if let Some(fs) = state.files.get(&rel) {
+            let lh = if fs.full {
+                local_full_hash.get(&rel)
+            } else {
+                local_hash.get(&rel)
+            };
+            let clean = lh.is_some_and(|h| *h == fs.hash);
+            if clean && vault.join(&rel).is_file() && fs.remote_update == Some(rn.max_update) {
+                skipped += 1;
+                continue;
+            }
+        }
         // 组装远端文本
         let mut text = String::new();
         for (_, cid) in &rn.parts {
@@ -501,6 +528,7 @@ pub async fn run(
                 parts: rn.parts.len(),
                 images_migrated: img_migrated,
                 full: is_full,
+                remote_update: Some(rn.max_update),
             },
         );
         pulled += 1;
@@ -531,6 +559,7 @@ pub async fn run(
         "pulled": pulled,
         "deleted": deleted,
         "forgotten": forgotten,
+        "skipped": skipped,
         "conflicts": conflicts,
     }))
 }
@@ -608,6 +637,7 @@ pub async fn bootstrap(
                     parts: rn.parts.len(),
                     images_migrated: false,
                     full: true,
+                    remote_update: Some(rn.max_update),
                 },
             );
             matched += 1;
@@ -642,6 +672,7 @@ pub async fn bootstrap(
                         parts: rn.parts.len(),
                         images_migrated: false,
                         full: false,
+                        remote_update: Some(rn.max_update),
                     },
                 );
                 matched += 1;
