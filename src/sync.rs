@@ -1,7 +1,7 @@
 //! 双向同步：本地 vault ↔ 学习通 Vault 文件夹。
 use crate::chaoxing::{sanitize_title, strip_frontmatter, Chaoxing, Folder};
 use crate::{cldisk, crypto, files};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -269,6 +269,7 @@ pub async fn run(
         .collect();
     let mut deleted = 0;
     let mut forgotten = 0;
+    let mut removed_local: HashSet<String> = HashSet::new();
     if same_vault {
         let mut to_delete = Vec::new();
         let mut remove = Vec::new();
@@ -285,14 +286,36 @@ pub async fn run(
                 state.files.remove(&rel);
             }
         }
+        // 远端删除优先：本地干净（hash 与 state 一致）→ 删本地；本地有改动 → 忘掉 state，稍后重新上传
         let mut gone = Vec::new();
         for (rel, fs) in &state.files {
-            if !fs.cids.iter().any(|c| remote_cids.contains(c.as_str())) {
-                gone.push(rel.clone());
+            if fs.cids.iter().any(|c| remote_cids.contains(c.as_str())) {
+                continue;
             }
+            let lh = if fs.full {
+                local_full_hash.get(rel)
+            } else {
+                local_hash.get(rel)
+            };
+            let clean = lh.is_some_and(|h| *h == fs.hash);
+            gone.push((rel.clone(), clean));
+        }
+        if !remote_gone_is_sane(gone.len(), state.files.len()) {
+            bail!(
+                "远端笔记索引疑似异常：{} / {} 篇同时消失，已中止本轮（不删本地）",
+                gone.len(),
+                state.files.len()
+            );
         }
         forgotten = gone.len();
-        for rel in gone {
+        for (rel, clean) in gone {
+            if clean {
+                let path = vault.join(&rel);
+                if path.is_file() {
+                    std::fs::remove_file(&path)?;
+                    removed_local.insert(rel.clone());
+                }
+            }
             state.files.remove(&rel);
         }
     }
@@ -303,6 +326,9 @@ pub async fn run(
 
     // 1) 推送本地新增/改动
     for rel in &local {
+        if removed_local.contains(rel) {
+            continue;
+        }
         let hash = local_hash.get(rel).cloned().unwrap_or_default();
         let prev = state.files.get(rel).cloned();
         let text = std::fs::read_to_string(vault.join(rel))?;
@@ -559,6 +585,7 @@ pub async fn run(
         "pulled": pulled,
         "deleted": deleted,
         "forgotten": forgotten,
+        "remote_deleted_local": removed_local.len(),
         "skipped": skipped,
         "conflicts": conflicts,
     }))
@@ -765,6 +792,11 @@ async fn ensure_folder(
     Ok(parent)
 }
 
+/// 远端一次性消失太多（>20%）视为索引异常，宁可这轮不删本地。
+fn remote_gone_is_sane(gone: usize, total: usize) -> bool {
+    gone == 0 || (total > 0 && gone * 5 <= total)
+}
+
 fn chrono_stamp() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -783,4 +815,18 @@ fn split_part(title: &str) -> (String, usize) {
         }
     }
     (title.to_string(), 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remote_gone_is_sane;
+
+    #[test]
+    fn remote_gone_threshold() {
+        assert!(remote_gone_is_sane(0, 100));
+        assert!(remote_gone_is_sane(20, 100));
+        assert!(!remote_gone_is_sane(21, 100));
+        assert!(!remote_gone_is_sane(1, 0));
+        assert!(remote_gone_is_sane(0, 0));
+    }
 }
