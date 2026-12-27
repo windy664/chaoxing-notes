@@ -28,8 +28,7 @@ pub fn key_path() -> PathBuf {
     if let Ok(p) = std::env::var("CXNOTES_KEY_FILE") {
         return PathBuf::from(p);
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".config/ru41/chaoxing-notes.key")
+    crate::paths::config_base().join("ru41/chaoxing-notes.key")
 }
 
 pub fn load_key() -> Result<[u8; 32]> {

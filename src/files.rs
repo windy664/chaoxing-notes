@@ -40,8 +40,7 @@ pub struct Entry {
 }
 
 pub fn manifest_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".local/state/chaoxing-notes/files.json")
+    crate::paths::state_base().join("chaoxing-notes/files.json")
 }
 
 pub fn load_local() -> Manifest {

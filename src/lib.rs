@@ -11,6 +11,7 @@ pub mod cli;
 pub mod crypto;
 pub mod files;
 pub mod lock;
+pub mod paths;
 pub mod sync;
 pub mod ydoc;
 

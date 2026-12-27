@@ -1,5 +1,6 @@
 //! 需要时自己拉起一个 Chromium（持久 profile），省去手动起浏览器。
 use anyhow::{anyhow, bail, Context, Result};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -12,7 +13,9 @@ pub struct Spawned {
 
 impl Drop for Spawned {
     fn drop(&mut self) {
-        // 杀掉整个进程组，避免 Chromium 子进程残留
+        // unix：杀整个进程组，避免 Chromium 子进程残留。
+        // Windows：没有进程组语义，只杀直接子进程（Chrome 退出时自己的 renderer 会跟着退）。
+        #[cfg(unix)]
         unsafe {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);
         }
@@ -21,6 +24,7 @@ impl Drop for Spawned {
     }
 }
 
+#[cfg(unix)]
 fn find_chromium() -> Result<String> {
     if let Ok(p) = std::env::var("CHROME_BIN") {
         return Ok(p);
@@ -45,9 +49,30 @@ fn find_chromium() -> Result<String> {
     bail!("找不到 Chromium；设置 CHROME_BIN 或安装 chromium")
 }
 
+/// Windows 没有 `command -v`：按安装目录找 Chrome / Edge。
+#[cfg(windows)]
+fn find_chromium() -> Result<String> {
+    if let Ok(p) = std::env::var("CHROME_BIN") {
+        return Ok(p);
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for var in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
+        let Ok(base) = std::env::var(var) else {
+            continue;
+        };
+        let base = PathBuf::from(base);
+        candidates.push(base.join("Google/Chrome/Application/chrome.exe"));
+        candidates.push(base.join("Microsoft/Edge/Application/msedge.exe"));
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.display().to_string())
+        .ok_or_else(|| anyhow!("找不到 Chrome/Edge；设置 CHROME_BIN 指向 chrome.exe"))
+}
+
 pub fn profile_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".local/state/chaoxing-notes/browser-profile")
+    crate::paths::state_base().join("chaoxing-notes/browser-profile")
 }
 
 pub fn spawn(headless: bool, profile: Option<PathBuf>) -> Result<Spawned> {
@@ -72,6 +97,7 @@ pub fn spawn(headless: bool, profile: Option<PathBuf>) -> Result<Spawned> {
     if headless {
         cmd.arg("--headless=new");
     }
+    #[cfg(unix)]
     cmd.process_group(0);
     let mut child = cmd.spawn().with_context(|| format!("启动 {bin} 失败"))?;
     let start = Instant::now();

@@ -34,8 +34,7 @@ pub struct FileState {
 }
 
 fn state_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".local/state/ru41-notes/state.json")
+    crate::paths::state_base().join("ru41-notes/state.json")
 }
 
 fn load_state() -> State {
