@@ -49,7 +49,8 @@ var DEFAULT_SETTINGS = {
   spawnBrowser: true,
   headless: true,
   autoSyncOnOpen: true,
-  profileDir: ""
+  profileDir: "",
+  cookiesPath: ""
 };
 var Ru41NotesPlugin = class extends import_obsidian.Plugin {
   constructor() {
@@ -132,9 +133,27 @@ var Ru41NotesPlugin = class extends import_obsidian.Plugin {
   setStatus(text) {
     this.statusEl.setText(text);
   }
+  expandHome(p) {
+    const v = p.trim();
+    if (v.startsWith("~/")) {
+      const home = globalThis.process?.env?.HOME;
+      if (home) return path.join(home, v.slice(2));
+    }
+    return v;
+  }
   async call(args) {
-    const bin = this.settings.binary;
-    const full = ["--cdp", this.settings.cdp, ...args];
+    const bin = this.expandHome(this.settings.binary);
+    const full = ["--cdp", this.settings.cdp];
+    const cookies = this.expandHome(this.settings.cookiesPath);
+    if (cookies) {
+      full.push("--cookies", cookies);
+    } else if (this.settings.spawnBrowser) {
+      full.push("--spawn-browser");
+      if (this.settings.headless) full.push("--headless");
+      const profile = this.expandHome(this.settings.profileDir);
+      if (profile) full.push("--profile-dir", profile);
+    }
+    full.push(...args);
     this.setStatus("ru41: \u540C\u6B65\u4E2D\u2026");
     try {
       const { stdout } = await run(bin, full, {
@@ -256,7 +275,13 @@ var Ru41NotesSettingTab = class extends import_obsidian.PluginSettingTab {
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian.Setting(containerEl).setName("\u81EA\u52A8\u62C9\u8D77\u6D4F\u89C8\u5668").setDesc("\u5173\u95ED\u5219\u8981\u6C42\u5916\u90E8\u5DF2\u6709 Chromium CDP").addToggle(
+    new import_obsidian.Setting(containerEl).setName("cookies.json \u8DEF\u5F84\uFF08\u53EF\u7A7A\uFF09").setDesc("\u586B\u4E86\u5C31\u8D70\u7EAF HTTP\uFF08\u514D\u6D4F\u89C8\u5668\uFF09\uFF1B\u4F18\u5148\u4E8E\u4E0B\u9762\u7684\u6D4F\u89C8\u5668\u8BBE\u7F6E").addText(
+      (t) => t.setValue(this.plugin.settings.cookiesPath).onChange(async (v) => {
+        this.plugin.settings.cookiesPath = v.trim();
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u81EA\u52A8\u62C9\u8D77\u6D4F\u89C8\u5668").setDesc("\u4EC5\u672A\u586B cookies \u65F6\u751F\u6548\uFF1B\u5173\u95ED\u5219\u8981\u6C42\u5916\u90E8\u5DF2\u6709 Chromium CDP").addToggle(
       (t) => t.setValue(this.plugin.settings.spawnBrowser).onChange(async (v) => {
         this.plugin.settings.spawnBrowser = v;
         await this.plugin.saveSettings();

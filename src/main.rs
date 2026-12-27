@@ -1,4 +1,4 @@
-use chaoxing_notes::{browser, cli, Command};
+use chaoxing_notes::{Command, Session};
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -31,26 +31,14 @@ struct Cli {
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-    let guard = if cli.spawn_browser {
-        match browser::spawn(cli.headless, cli.profile_dir.clone()) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                eprintln!("error: {e:#}");
-                std::process::exit(1);
-            }
-        }
-    } else {
-        None
+    let session = Session {
+        cdp: cli.cdp,
+        spawn_browser: cli.spawn_browser,
+        headless: cli.headless,
+        profile_dir: cli.profile_dir,
+        cookies: cli.cookies,
     };
-    let cdp = match &guard {
-        Some(s) => s.cdp.clone(),
-        None => cli.cdp.clone(),
-    };
-    let result = match cli.cookies.as_deref() {
-        Some(path) => cli::run_opts(&cdp, Some(path), &cli.cmd).await,
-        None => cli::run(&cdp, &cli.cmd).await,
-    };
-    match result {
+    match session.run(&cli.cmd).await {
         Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
         Err(e) => {
             eprintln!("error: {e:#}");

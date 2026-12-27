@@ -42,6 +42,10 @@ cp main.js manifest.json "$VAULT/.obsidian/plugins/chaoxing-notes/"
 在 Obsidian 设置里填引擎路径、CDP 端点、Vault 文件夹 cid；命令面板：
 「立即同步 / 同步 Vault / 推送当前文件 / 查看状态」。
 
+会话三选一（与引擎 `Session` 一致）：填 **cookies.json 路径** → 纯 HTTP 免浏览器；
+否则开 **自动拉起浏览器** → 引擎用 `--spawn-browser`（可选无头 / 持久 profile）；
+都不填则连设置里的 CDP 端点（外部需已开 `--remote-debugging-port` 的 Chromium）。
+
 ## 能力
 
 - 正文 AES-256-GCM + gzip + GBK 乱码；名称确定性加密（`锟名`）；

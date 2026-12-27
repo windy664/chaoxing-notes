@@ -1,7 +1,8 @@
 //! 学习通云笔记/云盘同步引擎。
 //!
 //! 独立二进制是 `chaoxing-notes`；宿主（如 ru41）把本 crate 当库用：
-//! `chaoxing_notes::cli_run(cdp, &Command::Run { .. })`。
+//! `chaoxing_notes::Session { .. }.run(&Command::Run { .. })`。
+//! cookies / 自拉浏览器 / 外部 CDP 的选择在 [`Session`] 里，宿主不要各自复制。
 //! 上层如果需要更抽象的笔记后端，可在自己的 `NotesBackend` 里调用这里。
 pub mod browser;
 pub mod cdp;
@@ -12,7 +13,10 @@ pub mod crypto;
 pub mod files;
 pub mod lock;
 pub mod paths;
+pub mod session;
 pub mod sync;
+
+pub use session::Session;
 pub mod ydoc;
 
 use clap::Subcommand;

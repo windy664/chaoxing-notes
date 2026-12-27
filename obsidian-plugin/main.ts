@@ -16,6 +16,7 @@ interface Ru41NotesSettings {
   headless: boolean;
   autoSyncOnOpen: boolean;
   profileDir: string;
+  cookiesPath: string;
 }
 
 const DEFAULT_SETTINGS: Ru41NotesSettings = {
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS: Ru41NotesSettings = {
   headless: true,
   autoSyncOnOpen: true,
   profileDir: "",
+  cookiesPath: "",
 };
 
 export default class Ru41NotesPlugin extends Plugin {
@@ -122,9 +124,29 @@ export default class Ru41NotesPlugin extends Plugin {
     this.statusEl.setText(text);
   }
 
+  private expandHome(p: string): string {
+    const v = p.trim();
+    if (v.startsWith("~/")) {
+      const home = (globalThis as any).process?.env?.HOME;
+      if (home) return path.join(home, v.slice(2));
+    }
+    return v;
+  }
+
   private async call(args: string[]): Promise<any> {
-    const bin = this.settings.binary;
-    const full = ["--cdp", this.settings.cdp, ...args];
+    const bin = this.expandHome(this.settings.binary);
+    const full = ["--cdp", this.settings.cdp];
+    const cookies = this.expandHome(this.settings.cookiesPath);
+    if (cookies) {
+      // 纯 HTTP：不启动浏览器（与 ru41 notes 后端一致）
+      full.push("--cookies", cookies);
+    } else if (this.settings.spawnBrowser) {
+      full.push("--spawn-browser");
+      if (this.settings.headless) full.push("--headless");
+      const profile = this.expandHome(this.settings.profileDir);
+      if (profile) full.push("--profile-dir", profile);
+    }
+    full.push(...args);
     this.setStatus("ru41: 同步中…");
     try {
       const { stdout } = await run(bin, full, {
@@ -297,8 +319,20 @@ class Ru41NotesSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("cookies.json 路径（可空）")
+      .setDesc("填了就走纯 HTTP（免浏览器）；优先于下面的浏览器设置")
+      .addText((t) =>
+        t
+          .setValue(this.plugin.settings.cookiesPath)
+          .onChange(async (v) => {
+            this.plugin.settings.cookiesPath = v.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("自动拉起浏览器")
-      .setDesc("关闭则要求外部已有 Chromium CDP")
+      .setDesc("仅未填 cookies 时生效；关闭则要求外部已有 Chromium CDP")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.spawnBrowser).onChange(async (v) => {
           this.plugin.settings.spawnBrowser = v;
