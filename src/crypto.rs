@@ -336,8 +336,23 @@ mod tests {
         }
     }
 
+    /// 测试用固定密钥：这两条用例会真的走加密（`encrypt_text` 内部 `load_key`），
+    /// 不能依赖开发机上的生产密钥文件——CI 的干净环境里没有它，会 error 到 unwrap 上。
+    /// 用产品本来就支持的 `CXNOTES_KEY_FILE` 覆盖，指向临时文件里的固定测试密钥。
+    fn ensure_test_key() {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            use base64::Engine as _;
+            let path = std::env::temp_dir().join("cxnotes-test-key.b64");
+            let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+            std::fs::write(&path, key).expect("写测试密钥");
+            std::env::set_var("CXNOTES_KEY_FILE", &path);
+        });
+    }
+
     #[test]
     fn split_large_text_cjk_boundary() {
+        ensure_test_key();
         // 中文正文：中点必须落在字符边界，否则切分 panic（2026-12-24 全量迁移踩过）
         let mut body = String::from("ab");
         let mut x = 987654321u64;
@@ -354,6 +369,7 @@ mod tests {
 
     #[test]
     fn split_large_text() {
+        ensure_test_key();
         // 伪随机字母，gzip 压不下去，确保会分片
         let mut body = String::new();
         let mut x = 123456789u64;
