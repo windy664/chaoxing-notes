@@ -88,14 +88,15 @@ export default class Ru41NotesPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       if (this.settings.autoSyncOnOpen && this.settings.vaultFolderCid) {
-        window.setTimeout(() => this.syncNow(true), 2000);
+        // 只在打开 Obsidian 时提示「正在同步 / 同步完成」
+        window.setTimeout(() => this.syncNow(), 2000);
       }
     });
 
     if (this.settings.intervalMinutes > 0) {
       this.registerInterval(
         window.setInterval(
-          () => this.syncNow(true),
+          () => this.syncNow(false),
           this.settings.intervalMinutes * 60 * 1000
         )
       );
@@ -156,16 +157,19 @@ export default class Ru41NotesPlugin extends Plugin {
       return JSON.parse(stdout);
     } catch (e: any) {
       this.setStatus("ru41: 失败");
-      new Notice(`ru41-notes 失败: ${e.message?.slice(0, 200) || e}`);
+      const detail = String(e?.stderr || e?.message || e).trim().slice(0, 300);
+      new Notice(`学习通笔记同步失败：${detail}`, 10000);
       throw e;
     }
   }
 
-  async syncNow(silent = false) {
+  async syncNow(notify = true) {
     if (!this.settings.vaultFolderCid) {
       new Notice("请先在设置里填写学习通 Vault 文件夹 cid");
       return;
     }
+    // 打开 Obsidian 时给一条常驻提示，同步结束再替换成结果
+    const progress = notify ? new Notice("学习通笔记：正在同步…", 0) : null;
     try {
       const res = await this.call([
         "run",
@@ -177,10 +181,16 @@ export default class Ru41NotesPlugin extends Plugin {
         String(this.settings.depth),
       ]);
       this.dirty = false;
-      this.setStatus(`ru41: 已同步（${res.pulled ?? 0} 篇）`);
-      if (!silent) new Notice(`同步完成：拉取 ${res.pulled ?? 0} 篇`);
+      const pulled = res.pulled ?? 0;
+      const pushed = res.pushed ?? 0;
+      this.setStatus(`ru41: 已同步（${pulled} 篇）`);
+      if (notify) {
+        progress?.hide();
+        new Notice(`学习通笔记：同步完成（拉取 ${pulled} 篇，推送 ${pushed} 篇）`, 6000);
+      }
     } catch {
-      /* 已提示 */
+      progress?.hide();
+      /* call() 已提示失败 */
     }
   }
 

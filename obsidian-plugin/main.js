@@ -104,13 +104,13 @@ var Ru41NotesPlugin = class extends import_obsidian.Plugin {
     );
     this.app.workspace.onLayoutReady(() => {
       if (this.settings.autoSyncOnOpen && this.settings.vaultFolderCid) {
-        window.setTimeout(() => this.syncNow(true), 2e3);
+        window.setTimeout(() => this.syncNow(), 2e3);
       }
     });
     if (this.settings.intervalMinutes > 0) {
       this.registerInterval(
         window.setInterval(
-          () => this.syncNow(true),
+          () => this.syncNow(false),
           this.settings.intervalMinutes * 60 * 1e3
         )
       );
@@ -163,15 +163,17 @@ var Ru41NotesPlugin = class extends import_obsidian.Plugin {
       return JSON.parse(stdout);
     } catch (e) {
       this.setStatus("ru41: \u5931\u8D25");
-      new import_obsidian.Notice(`ru41-notes \u5931\u8D25: ${e.message?.slice(0, 200) || e}`);
+      const detail = String(e?.stderr || e?.message || e).trim().slice(0, 300);
+      new import_obsidian.Notice(`\u5B66\u4E60\u901A\u7B14\u8BB0\u540C\u6B65\u5931\u8D25\uFF1A${detail}`, 1e4);
       throw e;
     }
   }
-  async syncNow(silent = false) {
+  async syncNow(notify = true) {
     if (!this.settings.vaultFolderCid) {
       new import_obsidian.Notice("\u8BF7\u5148\u5728\u8BBE\u7F6E\u91CC\u586B\u5199\u5B66\u4E60\u901A Vault \u6587\u4EF6\u5939 cid");
       return;
     }
+    const progress = notify ? new import_obsidian.Notice("\u5B66\u4E60\u901A\u7B14\u8BB0\uFF1A\u6B63\u5728\u540C\u6B65\u2026", 0) : null;
     try {
       const res = await this.call([
         "run",
@@ -183,9 +185,15 @@ var Ru41NotesPlugin = class extends import_obsidian.Plugin {
         String(this.settings.depth)
       ]);
       this.dirty = false;
-      this.setStatus(`ru41: \u5DF2\u540C\u6B65\uFF08${res.pulled ?? 0} \u7BC7\uFF09`);
-      if (!silent) new import_obsidian.Notice(`\u540C\u6B65\u5B8C\u6210\uFF1A\u62C9\u53D6 ${res.pulled ?? 0} \u7BC7`);
+      const pulled = res.pulled ?? 0;
+      const pushed = res.pushed ?? 0;
+      this.setStatus(`ru41: \u5DF2\u540C\u6B65\uFF08${pulled} \u7BC7\uFF09`);
+      if (notify) {
+        progress?.hide();
+        new import_obsidian.Notice(`\u5B66\u4E60\u901A\u7B14\u8BB0\uFF1A\u540C\u6B65\u5B8C\u6210\uFF08\u62C9\u53D6 ${pulled} \u7BC7\uFF0C\u63A8\u9001 ${pushed} \u7BC7\uFF09`, 6e3);
+      }
     } catch {
+      progress?.hide();
     }
   }
   async pullVault() {
