@@ -1,0 +1,48 @@
+name: CI
+
+# 三平台各跑一遍：编译 + 单元测试 + `--help` 冒烟。
+# 存在理由（2026-12-27）：这个 crate 里有平台相关实现 —— 跨进程锁（unix flock /
+# Windows LockFileEx）、状态目录（HOME / LOCALAPPDATA）、找浏览器 —— 只在 Linux
+# 上验证会漏掉 Windows 分支（Ru41 的 Windows 打包曾经就栽在这里）。
+# 单元测试里的 `lock::tests::second_acquire_blocks_while_held` 会在真机 Windows 上
+# 真的走一次 LockFileEx，所以这里的绿是有意义的、不只是「编过了」。
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: CI-${{ github.event.pull_request.number || github.sha }}-${{ github.run_attempt }}
+  cancel-in-progress: true
+
+# Windows runner 默认 shell 是 pwsh；统一 bash，命令才有一份写法。
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: test / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: test
+        run: cargo test --locked --lib
+      - name: smoke
+        run: cargo run --locked --quiet -- --help > /dev/null
